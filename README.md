@@ -132,7 +132,9 @@ python install.py
 - 暂停：`touch ~/.workbuddy/hooks/bin-title/paused`（删除恢复）
 - 固定某会话标题：`touch ~/.workbuddy/hooks/bin-title/state/<会话id>.pinned`
 - 完全卸载：删除 `~/.workbuddy/hooks/bin-title/`，并用
-  `settings.json.pre-bin-title` 还原 settings.json
+  `settings.json.pre-bin-title` 还原 settings.json（安装时若 settings.json
+  不存在，安装器会新建它且不生成备份，卸载时删掉其中 `hooks.UserPromptSubmit`
+  的 bin-title 项即可）
 
 ## 已知限制
 

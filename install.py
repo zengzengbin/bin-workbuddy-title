@@ -25,8 +25,14 @@ def main():
         shutil.copy2(os.path.join(BASE, name), os.path.join(TARGET, name))
         print(f"copied {name} -> {TARGET}")
 
-    with open(SETTINGS, encoding="utf-8") as f:
-        settings = json.load(f)
+    # A fresh WorkBuddy install may not have settings.json yet.
+    if os.path.exists(SETTINGS):
+        with open(SETTINGS, encoding="utf-8") as f:
+            settings = json.load(f)
+    else:
+        os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+        settings = {}
+        print(f"{SETTINGS} not found, creating it")
 
     hooks = settings.setdefault("hooks", {})
     entries = hooks.setdefault("UserPromptSubmit", [])
@@ -35,7 +41,7 @@ def main():
         print("hook already registered, nothing to do")
         return
 
-    if not os.path.exists(BACKUP):
+    if os.path.exists(SETTINGS) and not os.path.exists(BACKUP):
         shutil.copy2(SETTINGS, BACKUP)
         print(f"backed up settings -> {BACKUP}")
 
