@@ -6,9 +6,12 @@ title via the built-in workbuddy_app_set_conversation_title tool
 (conversationId left empty = current conversation).
 
 Differences vs the Claude original:
-- The current title cannot be read from disk (no public session store),
-  so rules are injected for the first 3 turns, then every 8th turn;
-  the agent infers the current title from its own context.
+- WorkBuddy has no public title store, so the current title is taken from
+  the agent's own last workbuddy_app_set_conversation_title call in the
+  local transcript (~/.workbuddy/projects/*/<session-id>.jsonl).
+- Injected text is not kept in the transcript, so later turns cannot rely
+  on rules injected earlier: the full rules are sent whenever the title is
+  not yet in shape, and stop as soon as it is.
 - No forked/spawned session whitelist: WorkBuddy's UserPromptSubmit only
   fires on real user submissions (subagents never trigger it).
 
@@ -16,19 +19,30 @@ Controls:
 - Pause:  create ~/.workbuddy/hooks/bin-title/paused  (delete to resume)
 - Pin:    create ~/.workbuddy/hooks/bin-title/state/<session-id>.pinned
 """
+import glob
 import json
 import os
+import re
 import sys
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(BASE, "state")
+PROJECTS = os.path.join(os.path.expanduser("~"), ".workbuddy", "projects")
+TOOL = "workbuddy_app_set_conversation_title"
+EARLY = 3                   # naming window: first N turns
+EVERY = 8                   # periodic review interval (turns)
+GRACE = 3                   # wait at most this many turns for a light turn
+LIGHT = 20                  # a prompt this short (chars) counts as a light turn
+# "emoji subject｜goal": emoji run, one space, exactly one full-width bar with no spaces around it
+TITLE_RE = re.compile(r"^[^\s\w｜]+ [^\s｜][^｜]*(?<!\s)｜(?!\s)[^｜]+$")
+
+UNKNOWN = ("未从本会话记录中找到你设置过的标题，视为未命名"
+           "（新任务的初始标题通常是用户第一句话的截断，默认视为不合规）")
 
 SHORT = (
-    "[话题自动命名 · 静默任务] 当前标题以你此前在本会话中调用 "
-    "workbuddy_app_set_conversation_title 设置的结果为准(上下文中找不到则视为未命名)。"
-    "仅当用户已明确转向新主线、或标题与主线明显不符时，"
-    "才按原格式「emoji 对象｜目标」再改一次(conversationId 留空)；"
-    "否则什么都不做。不要向用户提及此任务。"
+    "[话题自动命名 · 静默任务] 先完整处理本轮用户请求，全部完成后再做这件事：当前标题：{title}。"
+    "仅当用户已明确转向新主线、或标题与主线明显不符时，才按原格式「emoji 对象｜目标」"
+    "用 " + TOOL + "（conversationId 留空）改一次；否则什么都不做。不要向用户提及此任务。"
 )
 
 
@@ -40,6 +54,38 @@ def read_stdin_json():
         return json.loads(raw.decode("utf-8", "replace"))
     except Exception:
         return None
+
+
+def last_title(data, sid):
+    """Title from the agent's most recent rename call in this session's transcript."""
+    path = data.get("transcript_path")
+    if not path or not os.path.isfile(path):
+        hits = glob.glob(os.path.join(PROJECTS, "*", sid + ".jsonl"))
+        path = hits[0] if hits else None
+    if not path:
+        return ""
+    title = ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if TOOL not in line or '"function_call"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                    args = d.get("arguments") or {}
+                    if isinstance(args, str):
+                        args = json.loads(args)
+                except Exception:
+                    continue
+                if d.get("type") != "function_call" or not isinstance(args, dict) \
+                        or args.get("toolName") != TOOL:
+                    continue
+                t = (args.get("params") or {}).get("title")
+                if isinstance(t, str) and t.strip():
+                    title = t.strip()
+    except OSError:
+        return ""
+    return title
 
 
 def main():
@@ -59,21 +105,39 @@ def main():
     sp = os.path.join(STATE, sid + ".json")
     try:
         with open(sp, encoding="utf-8") as f:
-            n = json.load(f).get("n", 0)
+            st = json.load(f)
     except Exception:
-        n = 0
-    n += 1
-    with open(sp, "w", encoding="utf-8") as f:
-        json.dump({"n": n}, f)
+        st = {}
+    n = st.get("n", 0) + 1
+    title = last_title(data, sid)
+    formatted = bool(TITLE_RE.match(title))
+    light = len((data.get("prompt") or "").strip()) <= LIGHT
 
-    # Fire: first 3 turns (full rules), then every 8th turn (short rules).
-    if n <= 3:
-        with open(os.path.join(BASE, "naming_rules.md"), encoding="utf-8") as f:
-            rules = f.read()
-    elif n % 8 == 0:
-        rules = SHORT
+    kind = None
+    if n <= EARLY:
+        # naming window: full rules only while the title is not yet in shape
+        if not formatted:
+            kind = "full"
     else:
+        if n % EVERY == 0 and st.get("due") is None:
+            st["due"] = n
+        due = st.get("due")
+        # periodic review waits for a light turn (e.g. "继续"), forced after GRACE turns
+        if due is not None and (light or n - due >= GRACE):
+            kind = "review" if formatted else "full"
+            st["due"] = None
+
+    st["n"] = n
+    with open(sp, "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    if not kind:
         return
+
+    if kind == "full":
+        with open(os.path.join(BASE, "naming_rules.md"), encoding="utf-8") as f:
+            rules = f.read().replace("{title}", title or UNKNOWN)
+    else:
+        rules = SHORT.replace("{title}", title)
 
     out = {
         "hookSpecificOutput": {
