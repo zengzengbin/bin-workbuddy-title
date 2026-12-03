@@ -1,124 +1,122 @@
 # bin-workbuddy-title
 
-让 WorkBuddy 桌面端的任务标题自动跟上你正在做的事。会话标题被自动命名为
-`类别 emoji + 对象｜目标` 结构（如 `🧩 bin-title hook｜WorkBuddy 移植`），
-再多会话也能一眼找到。
+**English** | [简体中文](README.zh-CN.md)
+
+Keep your **WorkBuddy desktop** task titles in step with what you are actually doing. Conversations are auto-named as `category emoji + subject｜goal`, so they stay easy to find no matter how many you have.
 
 | Before | After |
-|---|---|
-| https://github.com/zengzengbin/bin-claude-title，我想适配给workbuddy，能… | 🧩 bin-title hook｜WorkBuddy 移植 |
-| 帮我把这份季度数据做成对比图表 | 📈 季度数据｜对比图表 |
+| --- | --- |
+| https://github.com/zengzengbin/bin-claude-title, I'd like to adapt it for WorkBuddy, can… | 🧩 bin-title hook｜WorkBuddy port |
+| Turn this quarter's data into comparison charts for me | 📈 Quarterly data｜Charts |
 
-本工具是 [bin-claude-title](https://github.com/zengzengbin/bin-claude-title)
-（Claude Code 桌面端移植版）在 **WorkBuddy 桌面端** 上的移植，命名规范与
-克制策略（稳定主线、跟随用户语言）与原版一致。
+This is a **WorkBuddy desktop** port of [bin-claude-title](https://github.com/zengzengbin/bin-claude-title) (itself a Claude Code desktop port). It keeps the same naming convention and the same restraint: a stable main thread, and titles in the user's language.
 
-## 致谢
+## Acknowledgements
 
-本工具沿如下链条移植而来，命名规范、类别体系与整体设计均源自原作者 **oil**：
+This project was ported along the chain below. The naming convention, the category system and the overall design all come from the original author, **[oil](https://github.com/oil-oil)**:
 
-[oil-oil/oil-codex-title](https://github.com/oil-oil/oil-codex-title)（MIT, Codex 原版）
-→ [zengzengbin/bin-claude-title](https://github.com/zengzengbin/bin-claude-title)（MIT, Claude Code 桌面端移植）
-→ **bin-workbuddy-title**（本工具, WorkBuddy 桌面端移植）
+[oil-oil/oil-codex-title](https://github.com/oil-oil/oil-codex-title) (MIT, the Codex original)
+→ [zengzengbin/bin-claude-title](https://github.com/zengzengbin/bin-claude-title) (MIT, Claude Code desktop port)
+→ **bin-workbuddy-title** (this project, WorkBuddy desktop port)
 
-## 实现方式
+## How it works
 
-### 机制总览
+### Overview
 
 ```
-用户提交消息
+You submit a message
    │
    ▼
-WorkBuddy 内核触发 UserPromptSubmit hook
-   │  (stdin: session_id / prompt / cwd JSON)
+WorkBuddy triggers the UserPromptSubmit hook
+   │  (stdin: JSON with session_id / prompt / cwd)
    ▼
 title_hook.py
-   │  只读本会话记录 projects/*/<session_id>.jsonl，取 agent 最近一次设置的标题
-   │  前 3 轮：标题还不合规 → 注入完整命名规则；已合规 → 不注入
-   │  每 8 轮：安排一次复核，等到轻量轮次（≤20 字）再注入，最多再等 3 轮
-   │         标题合规 → 简短复核（附当前标题）；不合规 → 完整规则
-   │  其余轮次 → 静默退出（stdout 无输出）
+   │  Reads this session's transcript (projects/*/<session_id>.jsonl, read-only)
+   │  to find the last title the agent set
+   │  Turns 1-3: title not compliant → inject the full rules; compliant → inject nothing
+   │  Every 8 turns: a review falls due, waits for a light turn (20 characters
+   │         or fewer), forced after 3 more turns at most
+   │         compliant → short review with the current title; otherwise → full rules
+   │  All other turns → exit silently (no stdout)
    ▼
-内核把规则包成 <system-reminder data-role="hook"> 追加到本轮 user 消息
-   │  (API 请求级注入，不写入本地 transcript)
+WorkBuddy wraps the rules in <system-reminder data-role="hook"> and appends them
+to this turn's user message
+   │  (added to the API request only, not written to the local transcript)
    ▼
-主 agent 先完整处理用户请求，结束本轮前再按规则判断标题
-   │  已合规 → 什么都不做
-   │  需改名 → ToolSearch 加载 workbuddy_app_set_conversation_title
-   │           → conversationId 留空（即当前会话）静默改名
+The main agent finishes your request first, then checks the title before ending the turn
+   │  Already compliant → does nothing
+   │  Needs a rename → loads workbuddy_app_set_conversation_title via ToolSearch
+   │                   → renames silently, conversationId left empty (= current one)
    ▼
-侧边栏标题更新为「emoji 对象｜目标」
+The sidebar title becomes "emoji subject｜goal"
 ```
 
-### 与 Claude 原版的关键差异
+### Key differences from the Claude version
 
-| 差异点 | 原版（Claude Code 桌面） | 本版（WorkBuddy 桌面） |
-|---|---|---|
-| 读当前标题 | 扫描 `%LOCALAPPDATA%\Claude-Data` 会话文件 | 无公开标题存储，hook 从本会话记录（`~/.workbuddy/projects/*/<会话id>.jsonl`）读 agent 最近一次改名调用的标题 |
-| 规则留存 | 注入内容留在对话历史里，后续几轮可只给一句提醒 | 注入内容不进对话记录，标题不合规时每次都给完整规则，合规后即停 |
-| 改名工具 | `mcp__ccd_session_mgmt__set_session_title`（session_id="self"） | 内置 `workbuddy_app_set_conversation_title`（conversationId 留空） |
-| 工具加载 | 已挂载 | 延迟加载，规则指示 agent 先 ToolSearch 再调用 |
-| 子会话过滤 | 白名单排除 forked/spawned/btw | 不需要：UserPromptSubmit 仅用户真实提交时触发 |
-| stdin 编码 | 默认 | 显式按 UTF-8 字节流解码，规避 Windows GBK 坏中文 |
+| Aspect | Claude Code desktop version | This version (WorkBuddy desktop) |
+| --- | --- | --- |
+| Reading the current title | Scans the session files under `%LOCALAPPDATA%\Claude-Data` | There is no public title store, so the hook reads the agent's last rename call from this session's transcript (`~/.workbuddy/projects/*/<session-id>.jsonl`) |
+| Keeping the rules | Injected text stays in the conversation history, so later turns only need a one-line reminder | Injected text is not kept in the transcript, so the full rules are sent whenever the title is not compliant, and stop once it is |
+| Rename tool | `mcp__ccd_session_mgmt__set_session_title` (session_id="self") | Built-in `workbuddy_app_set_conversation_title` (conversationId left empty) |
+| Loading the tool | Already mounted | Loaded on demand: the rules tell the agent to use ToolSearch first |
+| Filtering sub-sessions | Whitelist that excludes forked/spawned/btw sessions | Not needed: UserPromptSubmit fires only on real user submissions |
+| stdin encoding | Default | Decoded explicitly as UTF-8 bytes, so Windows GBK does not garble Chinese text |
 
-### 不打扰主任务
+### Staying out of your way
 
-命名只是顺带的事，不该抢走主 agent 的注意力，因此做了这些限制：
+Naming is a side task, so it is kept from pulling the main agent off your request:
 
-- **先做正事**：注入内容要求主 agent 先完整处理你的请求，结束本轮前再判断标题，且不在回复中提及。
-- **合规即停**：前 3 轮里只要读到合规标题就不再注入；只有标题还不合规时才给完整规则。
-- **复核挑空闲轮次**：每 8 轮的复核会等到轻量轮次（20 字以内的短消息，如「继续」）再注入，最多再等 3 轮。
-- **复核只给一句话**：标题已合规时，复核只注入一句带当前标题的提醒，不重发完整规则。
-- **已合规不动**：标题合规且主线没变就什么都不做；提交、推送、测试、临时排错都不算换主线。
-- **只管真实提交**：UserPromptSubmit 只在用户真实提交时触发，子 agent 不会触发。
+- **Your request first**: the injected text tells the agent to finish your request completely and only then, before ending the turn, consider the title, without mentioning it to you.
+- **Stops once compliant**: during the first 3 turns, nothing more is injected as soon as a compliant title is found. The full rules are sent only while the title is not compliant.
+- **Reviews wait for a quiet turn**: the 8-turn review waits for a light turn (a prompt of 20 characters or fewer, such as "continue"), forced after 3 more turns at most.
+- **Reviews are short**: when the title already complies, a review is just a brief reminder with the current title, not the full rules again.
+- **Compliant titles are left alone**: nothing happens while the title complies and the main thread is unchanged; commits, pushes, tests and quick debugging do not count as a new thread.
+- **Real submissions only**: UserPromptSubmit fires only when you submit a message; subagents never trigger it.
 
-### 与 WorkBuddy 内置 AI 起名的关系
+### Working alongside WorkBuddy's built-in naming
 
-WorkBuddy 自带 SessionTitleService 会在首轮生成自然语言标题（如“讨论晚餐吃什么”）。
-两套机制并存、互不冲突：agent 一旦调用改名工具即覆盖内置标题；
-内置标题也让“问候式闲聊不改名”的场景仍有可读标题。
+WorkBuddy's own SessionTitleService creates a plain-language title on the first turn (for example "Discussing what to have for dinner"). The two coexist without conflict: once the agent calls the rename tool, its title replaces the built-in one. The built-in title also means that small-talk conversations, which this tool does not rename, still have a readable title.
 
-### 文件清单
+### Files
 
-- `hooks` 逻辑：`title_hook.py`（计数、读会话记录取当前标题、节流、输出注入 JSON）
-- 命名规范：`naming_rules.md`（结构 / 20 个类别 emoji / 稳定性规则，注入给主 agent；想换 emoji 直接改此文件，重装后生效）
-- 安装器：`install.py`（复制 + 注册 + 备份，幂等可重跑）
+- `title_hook.py`: the hook logic (counts turns, reads the current title from the transcript, limits how often it fires, outputs the injection JSON)
+- `naming_rules.md`: the naming convention injected into the main agent (structure, 20 category emoji, stability rules). To use your own emoji, edit this file and reinstall.
+- `install.py`: the installer (copies, registers and backs up; safe to re-run)
 
-## 实现效果
+## Test results
 
-**脚本模拟测试（2026-11-29，防分心改进后，模拟 stdin + 伪造会话记录）**
+**Script simulation (2026-11-29, after the changes that keep the agent from being distracted; simulated stdin and made-up transcripts)**
 
-| 用例 | 结果 |
-|---|---|
-| 第 1 轮改名后：第 2~3 轮不再注入 | ✅ |
-| 第 8 轮到期遇长消息延后，第 10 轮短消息「继续」时注入简短复核（带当前标题） | ✅ |
-| 从未改名：第 1~3 轮注入完整规则，第 11 轮兜底注入完整规则 | ✅ |
-| 标题缺空格（`💬学技能工作区｜…`）视为不合规，照常注入 | ✅ |
-| 读取本机 3 份真实会话记录中的改名调用，标题解析正确 | ✅ |
-| 空输入、`{}`、非法 JSON 容错不崩溃 | ✅ |
+| Case | Result |
+| --- | --- |
+| Renamed on turn 1: nothing more is injected on turns 2-3 | ✅ |
+| Review due on turn 8 is postponed by long messages; the short message "continue" on turn 10 gets the short review with the current title | ✅ |
+| Never renamed: full rules on turns 1-3, and again on turn 11 as a fallback | ✅ |
+| A title missing the space (`💬学技能工作区｜…`) counts as non-compliant and is injected as usual | ✅ |
+| Rename calls in 3 real local transcripts are read and the titles parsed correctly | ✅ |
+| Empty input, `{}` and invalid JSON do not crash it | ✅ |
 
-**端到端实测（2026-11-27，改进前版本，真实会话）**
+**End-to-end test (2026-11-27, version before those changes, real conversations)**
 
-| 会话类型 | 行为 | 结论 |
-|---|---|---|
-| 工具移植开发（正事） | 首轮注入后即设为「🧩 bin-title hook｜WorkBuddy 移植」 | ✅ 正常改名 |
-| “学技能工作区用途”（正事，用户实测） | 第二轮改名成功 | ✅ 正常改名 |
-| “晚餐吃什么”（问候式闲聊） | 保持内置标题“讨论晚餐吃什么”不动 | ✅ 按设计克制：仅问候/信息不足不改 |
+| Conversation type | Behavior | Verdict |
+| --- | --- | --- |
+| Porting this tool (real work) | Renamed right after the first-turn injection to "🧩 bin-title hook｜WorkBuddy 移植" | ✅ Renamed as expected |
+| "What the skill-learning workspace is for" (real work, tested by the user) | Renamed on the second turn | ✅ Renamed as expected |
+| "What to have for dinner" (small talk) | Kept the built-in title "讨论晚餐吃什么" ("Discussing what to have for dinner") | ✅ Restrained by design: greetings or too little information means no rename |
 
-成本：完整规则约 2KB 上下文，只在标题不合规时注入；合规后每 8 轮一次简短复核约 0.4KB；改名多一次工具调用；
-无独立后台模型、无用量台账。
+Cost: the full rules take about 1.4 KB of context and are injected only while the title is not compliant. Once it is, there is one short review of about 0.3 KB every 8 turns. A rename adds one extra tool call. There is no separate background model and no usage ledger.
 
-## 安装
+## Install
 
-要求：WorkBuddy 桌面端（Windows）、Python 3.7+。
+Requirements: WorkBuddy desktop (Windows), Python 3.7+.
 
-```
+```powershell
+git clone https://github.com/zengzengbin/bin-workbuddy-title
+cd bin-workbuddy-title
 python install.py
 ```
 
-安装器把 `title_hook.py` / `naming_rules.md` 复制到
-`~/.workbuddy/hooks/bin-title/`，并在 `~/.workbuddy/settings.json` 顶层
-注册（备份为 `settings.json.pre-bin-title`，可安全重跑）：
+The installer copies `title_hook.py` and `naming_rules.md` to `~/.workbuddy/hooks/bin-title/` and registers the hook at the top level of `~/.workbuddy/settings.json` (backed up as `settings.json.pre-bin-title`; safe to re-run):
 
 ```json
 {
@@ -128,7 +126,7 @@ python install.py
         "hooks": [
           {
             "type": "command",
-            "command": "python <你的用户目录>/.workbuddy/hooks/bin-title/title_hook.py",
+            "command": "python <your home directory>/.workbuddy/hooks/bin-title/title_hook.py",
             "timeout": 10
           }
         ]
@@ -138,27 +136,22 @@ python install.py
 }
 ```
 
-新开一个 WorkBuddy 任务即可生效。
+Start a new WorkBuddy task to try it.
 
-## 控制与卸载
+## Controls and uninstall
 
-- 暂停：`touch ~/.workbuddy/hooks/bin-title/paused`（删除恢复）
-- 固定某会话标题：`touch ~/.workbuddy/hooks/bin-title/state/<会话id>.pinned`
-- 完全卸载：删除 `~/.workbuddy/hooks/bin-title/`，并用
-  `settings.json.pre-bin-title` 还原 settings.json（安装时若 settings.json
-  不存在，安装器会新建它且不生成备份，卸载时删掉其中 `hooks.UserPromptSubmit`
-  的 bin-title 项即可）
+- Pause: create the file `~/.workbuddy/hooks/bin-title/paused`; delete it to resume.
+- Pin a conversation's title: create `~/.workbuddy/hooks/bin-title/state/<session-id>.pinned`.
+- Uninstall: delete `~/.workbuddy/hooks/bin-title/` and restore settings.json from `settings.json.pre-bin-title`. If settings.json did not exist when you installed, the installer created it without a backup; in that case just remove the bin-title entry under `hooks.UserPromptSubmit`.
 
-## 已知限制
+## Known limitations
 
-- “当前标题”只认 agent 自己调用改名工具设置的标题；你在侧边栏手动改的名、
-  内置 AI 起的名读不到，会被当作未命名。不想被改名就用 `.pinned` 固定。
-- 会话记录路径与格式是 WorkBuddy 的内部实现，若升级后变动，hook 会退回到
-  “视为未命名”，最坏情况是像改进前一样多注入几次规则。
-- 问候式闲聊会话按设计不改名（保持内置 AI 标题）。
-- 仅在 Windows + WorkBuddy 桌面端验证过；macOS / Linux 未测试。
-- hook 依赖 `python` 命令在 WorkBuddy 进程 PATH 中（桌面版自带 Python 满足）。
+- The "current title" is only what the agent set through the rename tool. Titles you typed in the sidebar, and titles from the built-in naming, cannot be read and count as unnamed. To keep a title from being changed, pin it with `.pinned`.
+- The transcript's path and format are internal to WorkBuddy. If an update changes them, the hook falls back to treating the conversation as unnamed; at worst the rules are injected a few more times.
+- Small-talk conversations are not renamed, by design (the built-in title stays).
+- Verified only on Windows with WorkBuddy desktop; macOS and Linux are untested.
+- The hook needs the `python` command on the WorkBuddy process PATH (the Python bundled with the desktop app covers this).
 
 ## License
 
-MIT。版权链条见 [LICENSE](LICENSE)。
+[MIT](LICENSE). See that file for the chain of copyright holders.
