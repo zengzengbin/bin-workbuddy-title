@@ -36,13 +36,11 @@ LIGHT = 20                  # a prompt this short (chars) counts as a light turn
 # "emoji subject｜goal": emoji run, one space, exactly one full-width bar with no spaces around it
 TITLE_RE = re.compile(r"^[^\s\w｜]+ [^\s｜][^｜]*(?<!\s)｜(?!\s)[^｜]+$")
 
-UNKNOWN = ("未从本会话记录中找到你设置过的标题，视为未命名"
-           "（新任务的初始标题通常是用户第一句话的截断，默认视为不合规）")
+UNKNOWN = "（尚未命名）"
 
 SHORT = (
-    "[话题自动命名 · 静默任务] 先完整处理本轮用户请求，全部完成后再做这件事：当前标题：{title}。"
-    "仅当用户已明确转向新主线、或标题与主线明显不符时，才按原格式「emoji 对象｜目标」（总长≤20，纯英文≤36）"
-    "用 " + TOOL + "（conversationId 留空）改一次；否则什么都不做。不要向用户提及此任务。"
+    "[话题命名·静默] 先做完用户请求。当前标题：{title}。仅当用户已转向新主线，才用 " + TOOL +
+    "（conversationId 留空）改成「emoji 对象｜目标」（≤20 字符，纯英文≤36）；否则忽略。勿向用户提及。"
 )
 
 
